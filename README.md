@@ -151,6 +151,27 @@ RSSHub 就绪，用时 40 秒
 
 ---
 
+## cookie 失效会自动发告警
+
+不用等你发现「怎么没邮件了」。每个账号的连续失败次数记在 `state/seen.json` 的 `failures` 里：
+
+- 连续失败达到 `ALERT_AFTER` 轮（默认 3 轮 ≈ 3 小时）→ 发一封 `【ins2mail 告警】Instagram 抓取连续失败` 到 163，正文写清哪个账号、失败了几次、最近一次成功是什么时候、最近一次报错，并附上重抓 cookie 的三步；
+- 同一告警 12 小时内不重复（`ALERT_COOLDOWN_HOURS`）。修好之前，每 12 小时提醒一次，不会每小时轰炸；
+- 一旦抓到内容，失败计数立刻清零，不打扰你。
+
+告警阈值可以按需调：想更早发现就 `ALERT_AFTER: "2"`，想更安静就 `"6"`。
+
+## 关于 cookie 的存放
+
+cookie 只存在两个地方之外的**任何地方都不存在**：
+
+- GitHub Secrets 里的 `INSTAGRAM_COOKIE`（加密，日志里自动打星号）；
+- 运行时以环境变量注给临时的 RSSHub 容器，容器跑完即销毁。
+
+脚本不写 cookie 到磁盘，仓库里的 `.env.example` 只有占位符，状态文件只记 guid 和失败计数。存档包里也核对过没有真实 cookie。
+
+---
+
 ## 排错
 
 | 日志现象 | 处理 |
@@ -164,6 +185,7 @@ RSSHub 就绪，用时 40 秒
 | 明明有新帖却没邮件 | 先去 Actions 看这轮是否成功；成功但「没有新内容」说明状态库已记录过这条 |
 | 定时任务不跑了 | 仓库 60 天无提交会被 GitHub 停用，`state/heartbeat.txt` 每月自动打卡防这个；也可去 Actions 点 Enable |
 | 想不发信只看抓到什么 | 命令改成 `python ins2mail.py --dry-run` |
+| 收到告警邮件了 | cookie 过期了。按邮件里的三步重抓 `sessionid` + `ds_user_id`，更新 Secret `INSTAGRAM_COOKIE`，再手动跑一轮 |
 
 ## 成本
 

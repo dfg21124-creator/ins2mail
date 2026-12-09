@@ -75,6 +75,9 @@ class Cfg:
         self.feed_timeout = int(env("FEED_TIMEOUT", "120"))
         self.summary_limit = int(env("SUMMARY_LIMIT", "300"))
         self.max_items = int(env("MAX_ITEMS", "20"))
+        # 连续失败多少轮才发失效告警，以及告警的去重冷却时间（小时）
+        self.alert_after = int(env("ALERT_AFTER", "3"))
+        self.alert_cooldown = int(env("ALERT_COOLDOWN_HOURS", "12"))
         self.tz = timezone(timedelta(hours=int(env("TZ_OFFSET", "8"))))
 
 
@@ -101,31 +104,47 @@ def state_path(cfg: Cfg) -> str:
     return os.path.join(cfg.state_dir, "seen.json")
 
 
-def load_state(cfg: Cfg) -> Dict[str, List[str]]:
+def load_state(cfg: Cfg) -> Dict:
+    """状态：已见 guid、各账号连续失败计数、最近成功时间、上次告警时间。"""
+    empty = {"feeds": {}, "failures": {}, "last_ok": {}, "last_alert": None}
     path = state_path(cfg)
     if not os.path.exists(path):
-        return {}
-    with open(path, encoding="utf-8") as f:
-        data = json.load(f)
-    feeds = data.get("feeds", {}) if isinstance(data, dict) else {}
-    return {k: list(v) for k, v in feeds.items() if isinstance(v, list)}
+        return empty
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return empty
+    if not isinstance(data, dict):
+        return empty
+    feeds = data.get("feeds") or {}
+    failures = data.get("failures") or {}
+    last_ok = data.get("last_ok") or {}
+    return {
+        "feeds": {k: list(v) for k, v in feeds.items() if isinstance(v, list)},
+        "failures": {k: dict(v) for k, v in failures.items() if isinstance(v, dict)},
+        "last_ok": {k: v for k, v in last_ok.items() if isinstance(v, str)},
+        "last_alert": data.get("last_alert") if isinstance(data.get("last_alert"), str) else None,
+    }
 
 
-def save_state(cfg: Cfg, feeds: Dict[str, List[str]], old: Dict[str, List[str]]) -> bool:
+def save_state(cfg: Cfg, state: Dict, old: Dict) -> bool:
     """只在内容变化时落盘，返回是否写入。"""
-    if feeds == old:
+    if state == old:
         return False
     os.makedirs(cfg.state_dir, exist_ok=True)
     path = state_path(cfg)
     tmp = path + ".tmp"
+    payload = {
+        "version": 2,
+        "updated": datetime.now(cfg.tz).isoformat(timespec="seconds"),
+        "feeds": state["feeds"],
+        "failures": state["failures"],
+        "last_ok": state["last_ok"],
+        "last_alert": state["last_alert"],
+    }
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(
-            {"version": 1, "updated": datetime.now(cfg.tz).isoformat(timespec="seconds"), "feeds": feeds},
-            f,
-            ensure_ascii=False,
-            indent=1,
-            sort_keys=True,
-        )
+        json.dump(payload, f, ensure_ascii=False, indent=1, sort_keys=True)
         f.write("\n")
     os.replace(tmp, path)
     return True
@@ -267,6 +286,54 @@ def build_html(cfg: Cfg, items: List[Dict], failed: List[str]) -> str:
 </body></html>"""
 
 
+def build_alert_html(cfg: Cfg, users: List[str], failures: Dict[str, Dict], last_ok: Dict[str, str]) -> str:
+    """cookie 失效 / 连续抓取失败时发的告警邮件。"""
+    rows = []
+    for user in users:
+        rec = failures.get(user) or {}
+        since = str(rec.get("since") or "")[:16].replace("T", " ")
+        ok = last_ok.get(user)
+        if ok:
+            try:
+                ok = datetime.fromisoformat(ok).strftime("%m-%d %H:%M")
+            except ValueError:
+                pass
+        else:
+            ok = "本次运行内无成功记录"
+        rows.append(
+            '<div style="margin:0 0 14px;padding:12px 14px;background:#fff;border:1px solid #eee;border-radius:8px">'
+            f'<div style="font-size:14px;font-weight:600;color:#111;margin:0 0 6px">@{htmllib.escape(user)} '
+            f'连续失败 {rec.get("count", 0)} 次</div>'
+            f'<div style="font-size:13px;color:#666;line-height:1.7">'
+            f"起始：{htmllib.escape(since)}<br>"
+            f"最近成功：{htmllib.escape(ok)}<br>"
+            f'<span style="color:#b04a00">最近错误：{htmllib.escape(str(rec.get("last_error") or "未知"))}</span>'
+            "</div></div>"
+        )
+    return f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head>
+<body style="margin:0;padding:20px;background:#f5f5f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif">
+<div style="max-width:600px;margin:0 auto">
+  <div style="font-size:16px;font-weight:600;color:#b00020;margin:0 0 12px">Instagram 抓取连续失败，cookie 可能已失效</div>
+  <div style="font-size:13px;color:#555;line-height:1.8;margin:0 0 14px">
+    这些账号已经连续 {cfg.alert_after} 轮以上抓不到内容，最常见的原因是 Instagram 登录 cookie 过期。
+    按下面三步修一次就好，修好前不会再收到新帖推送。
+  </div>
+  {''.join(rows)}
+  <div style="font-size:13px;color:#333;line-height:1.9;margin:16px 0 0">
+    <b>怎么修</b><br>
+    1. 用能上 Instagram 的浏览器打开 instagram.com 并确认已登录；<br>
+    2. F12 → Application/存储 → Cookies → https://www.instagram.com，复制 <code>sessionid</code> 和 <code>ds_user_id</code>；<br>
+    3. 仓库 Settings → Secrets and variables → Actions → 更新 <code>INSTAGRAM_COOKIE</code>
+    （格式 <code>sessionid=...; ds_user_id=...</code>），再手动跑一次 workflow 确认。
+  </div>
+  <div style="font-size:12px;color:#aaa;text-align:center;padding:14px 0 0">
+    本轮告警 {cfg.alert_cooldown} 小时内不重复发送 · 由 ins2mail 自动发出
+  </div>
+</div>
+</body></html>"""
+
+
 def send_mail(cfg: Cfg, subject: str, html: str) -> None:
     msg = MIMEMultipart("alternative")
     msg["Subject"] = Header(subject, "utf-8")
@@ -318,7 +385,11 @@ def run(args) -> int:
         return 2
 
     old_state = load_state(cfg)
-    feeds: Dict[str, List[str]] = {k: list(v) for k, v in old_state.items()}
+    feeds: Dict[str, List[str]] = {k: list(v) for k, v in old_state["feeds"].items()}
+    failures: Dict[str, Dict] = {k: dict(v) for k, v in old_state["failures"].items()}
+    last_ok: Dict[str, str] = dict(old_state["last_ok"])
+    last_alert = old_state["last_alert"]
+    now = datetime.now(cfg.tz)
 
     pending: List[Dict] = []
     failed: List[str] = []
@@ -329,7 +400,16 @@ def run(args) -> int:
         except Exception as exc:  # noqa: BLE001
             log.warning("[%s] 抓取失败：%s", user, exc)
             failed.append(user)
+            rec = failures.get(user) or {"count": 0, "since": None}
+            rec["count"] = int(rec.get("count") or 0) + 1
+            rec["since"] = rec.get("since") or now.isoformat(timespec="seconds")
+            rec["last_error"] = str(exc)[:160]
+            failures[user] = rec
             continue
+
+        # 抓到了就清零失败计数
+        failures.pop(user, None)
+        last_ok[user] = now.isoformat(timespec="seconds")
 
         known = feeds.get(user)
         guids = [it["guid"] for it in items]
@@ -354,7 +434,34 @@ def run(args) -> int:
         print(f"[dry-run] 待发 {len(pending)} 条，失败 {len(failed)} 个账号，无写入")
         return 0
 
-    changed = save_state(cfg, feeds, old_state)
+    # ---- cookie 失效告警：连续失败到阈值，且不在冷却期，就发一封
+    due = sorted(u for u in failed if int((failures.get(u) or {}).get("count") or 0) >= cfg.alert_after)
+    cooling = False
+    if last_alert:
+        try:
+            cooling = (now - datetime.fromisoformat(last_alert)) < timedelta(hours=cfg.alert_cooldown)
+        except ValueError:
+            cooling = False
+
+    if due and not cooling:
+        try:
+            send_mail(
+                cfg,
+                f"【ins2mail 告警】Instagram 抓取连续失败 · {now:%m-%d %H:%M}",
+                build_alert_html(cfg, due, failures, last_ok),
+            )
+            last_alert = now.isoformat(timespec="seconds")
+            log.warning("已发送 cookie 失效告警：%s", "、".join(due))
+        except Exception as exc:  # noqa: BLE001
+            log.error("告警邮件发送失败：%s", exc)
+    elif due:
+        log.warning("需要告警但处于冷却期（上次 %s），本轮不发", last_alert)
+
+    changed = save_state(
+        cfg,
+        {"feeds": feeds, "failures": failures, "last_ok": last_ok, "last_alert": last_alert},
+        old_state,
+    )
     log.info("状态文件%s", "已更新" if changed else "无变化")
 
     if failed and not pending and len(failed) == len(accounts):
