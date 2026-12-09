@@ -1,6 +1,5 @@
 # 一行一个 Instagram 用户名，不带 @，# 开头为注释
-# 改完直接 commit，下一次定时任务就会按新列表抓取
+# 改完直接 commit + push，下一轮定时任务就按新列表抓
 # 新加的账号第一次只建索引，不会把历史帖子一次性发给你
 
-nasa
-natgeo
+gilliofirenze
