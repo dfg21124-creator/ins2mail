@@ -1,0 +1,67 @@
+name: ins2mail-remote
+
+# 备用方案：RSSHub 跑在别处（VPS / 别人给的实例），Actions 只负责抓取和发信。
+# 只有手动触发，不会和主 workflow 同时跑。
+# 以后有了境外机器再启用：把本文件的 workflow_dispatch 换成 schedule，
+# 同时删掉 ins2mail.yml 的 schedule。
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ins2mail-remote
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  ROUTE_MODE: cookie
+  FEED_TIMEOUT: "120"
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: 抓取并发送
+        env:
+          RSSHUB_BASE: ${{ secrets.RSSHUB_BASE }}
+          RSSHUB_KEY: ${{ secrets.RSSHUB_KEY }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+        run: python ins2mail.py
+
+      - name: 月度心跳
+        if: always()
+        run: |
+          month=$(date -u +%Y-%m)
+          mkdir -p state
+          if [ "$(cat state/heartbeat.txt 2>/dev/null)" != "$month" ]; then
+            echo "$month" > state/heartbeat.txt
+          fi
+
+      - name: 提交去重状态
+        if: always()
+        run: |
+          if [ -z "$(git status --porcelain state/)" ]; then
+            echo "状态无变化"
+            exit 0
+          fi
+          git config user.name "ins2mail-bot"
+          git config user.email "ins2mail-bot@users.noreply.github.com"
+          git add state/
+          git commit -m "chore(state): $(date -u +%FT%TZ)"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push

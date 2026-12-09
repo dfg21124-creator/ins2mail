@@ -1,0 +1,166 @@
+# ins2mail：Instagram 关注更新 → 163 邮箱
+
+**只要一个 GitHub 账号。** 不花钱、不买服务器、不在本机装软件、本机不用挂梯子、电脑也不用开机。
+每轮 GitHub Actions 在自己的 Ubuntu 机器上临时起一个 RSSHub 容器，抓完就销毁，然后把新帖发到你的 163 邮箱。
+
+```
+.
+├── .github/workflows/
+│   ├── ins2mail.yml          # 主：每小时一轮，runner 内起 RSSHub（唯一必需）
+│   └── ins2mail-remote.yml   # 备：抓外部 RSSHub，手动触发，以后有 VPS 再用
+├── accounts.txt              # 关注的 Instagram 账号，一行一个
+├── ins2mail.py               # 主程序，授权码走 Secrets
+├── requirements.txt
+├── state/seen.json           # 去重状态，由 Actions 自动提交
+└── .env.example              # 本地调试用，可忽略
+```
+
+## 先选抓取模式
+
+RSSHub 取 Instagram 有两条路，取决于你**能不能打开 instagram.com**：
+
+| 你的情况 | 用哪个 | 要配什么 |
+| --- | --- | --- |
+| 本机打不开 Instagram（没梯子） | `ROUTE_MODE: picuki`（仓库里已是默认） | 什么都不用配，免登录 |
+| 能打开（手机/公司电脑有梯子） | `ROUTE_MODE: cookie` | 要抓 `sessionid` + `ds_user_id` 存进 Secret |
+
+picuki 是第三方镜像站，抓取由 GitHub 的机器完成，**你的电脑全程不访问 Instagram，也不需要能访问**。代价是只覆盖公开账号的图文帖、Reels 和视频可能缺封面、镜像站偶尔抽风。
+
+---
+
+## 详细步骤
+
+### 第 1 步：开 163 的 SMTP，拿授权码
+
+1. 浏览器登录 `mail.163.com`
+2. 顶部「设置」→「POP3/SMTP/IMAP」
+3. 找到 **SMTP 服务**，点「开启」，按提示扫码或发短信验证
+4. 页面弹出 **16 位授权码**（字母数字混合），复制存好——**只显示这一次**，关掉就找不回，只能重新生成
+5. 顺手做两件事：把这个发件地址加进通讯录；在「反垃圾设置」里把自家地址加白名单，否则自己发给自己也常进垃圾箱
+
+> 这个授权码不是你的邮箱登录密码，是专门给客户端用的。
+
+### 第 2 步：（可选）取 Instagram cookie
+
+**只有你想用 cookie 模式才需要这步。** 用新注册的小号，别用主号——Actions 每轮出口 IP 都不同，等于同一账号在全世界跳着登录，很容易被要求验证。
+
+1. 浏览器登录 `instagram.com`，按 F12 打开开发者工具
+2. 切到 **Network** 面板，过滤框输入 `i.instagram.com`
+3. 刷新页面，点左边任一请求 → **Headers** → 往下找 **Request Headers** → **Cookie**
+4. 里面很长，只需要复制两段：`sessionid=xxxxx` 和 `ds_user_id=xxxxx`，拼成
+   ```
+   sessionid=xxxxx; ds_user_id=xxxxx
+   ```
+   中间用英文分号和空格隔开
+
+### 第 3 步：建 GitHub 仓库
+
+1. 打开 `github.com`，右上角 **+** → **New repository**
+2. Repository name 填 `ins2mail`
+3. 选 **Public**（私有库每月只有 2000 Actions 分钟，每小时一轮约 1440 分钟，没余量）
+4. 下面的 Add README / .gitignore / license **全部不勾**，保持空仓库
+5. **Create repository**
+
+### 第 4 步：把文件传上去
+
+**方式 A：装 Git（推荐，一次搞定）**
+
+```powershell
+winget install --id Git.Git -e
+```
+
+装完重开一个终端：
+
+```bash
+cd C:\Users\Administrator\Doubao\chats\2026-12-09\new-chat\ins2mail-actions
+git init
+git add -A
+git commit -m "init"
+git remote add origin https://github.com/你的用户名/ins2mail.git
+git branch -M main
+git push -u origin main
+```
+
+推送时弹出浏览器，登录 GitHub 授权即可。
+
+**方式 B：网页上传（不装任何东西）**
+
+1. 先在资源管理器里打开「查看」→ 勾上 **隐藏的项目**，否则看不到 `.github` 这个文件夹，漏了它整个自动化都不会跑
+2. 仓库页面点 **Add file** → **Upload files**
+3. 把 `ins2mail-actions` 里的**所有内容**（不是外层文件夹本身）拖进去，包括 `.github`
+4. 底部 **Commit changes**
+5. 传完核对仓库首页：应该同时看到 `.github`、`accounts.txt`、`ins2mail.py`、`requirements.txt`、`state` 五项
+
+如果拖拽总是丢 `.github`，改用兜底办法：仓库页面 **Add file** → **Create new file**，文件名框里直接输入 `.github/workflows/ins2mail.yml`（GitHub 会自动建目录），把本文件内容粘进去，提交。
+
+### 第 5 步：加 Secrets
+
+仓库 → **Settings** → 左侧 **Secrets and variables** → **Actions** → 右侧绿色 **New repository secret**，逐个添加（名字必须一字不差，全大写）：
+
+| Name | Secret | 什么时候要 |
+| --- | --- | --- |
+| `SMTP_USER` | `你的账号@163.com` | 必填 |
+| `SMTP_PASS` | 第 1 步的 16 位授权码 | 必填 |
+| `INSTAGRAM_COOKIE` | `sessionid=xxx; ds_user_id=xxx` | 仅 cookie 模式 |
+| `MAIL_TO` | 收件地址，可留空 | 可选，留空发给自己 |
+
+### 第 6 步：填关注列表
+
+仓库里点 `accounts.txt` → 右上角铅笔图标 → 一行一个用户名（不带 @，不要贴主页链接）：
+
+```
+nasa
+natgeo
+你关注的人
+```
+
+→ **Commit changes** → 下方 **Commit changes** 确认。
+
+### 第 7 步：先测发信通道
+
+这一步能省掉后面大量排查时间。
+
+1. 打开 `.github/workflows/ins2mail.yml` → 铅笔编辑
+2. 找到 `run: python ins2mail.py`，改成 `run: python ins2mail.py --test-mail`
+3. Commit
+4. 仓库顶部 **Actions** → 左侧点 **ins2mail** → 右侧 **Run workflow** → 绿色按钮
+5. 等 20 秒，日志出现「测试邮件已发送到 xxx@163.com」
+6. 去 163 收信（找不到就看垃圾箱）。收到了说明授权码和地址都对
+7. 把命令改回 `run: python ins2mail.py`，再 Commit 一次
+
+### 第 8 步：跑第一轮正式抓取
+
+**Actions** → **ins2mail** → **Run workflow**。等 2–3 分钟，日志正常长这样：
+
+```
+RSSHub 就绪，用时 40 秒
+[nasa] 首次收录，索引 12 条（不发信）
+状态文件已更新
+没有新内容
+```
+
+**这一轮不发邮件是设计如此**：第一次见到某个账号只建索引，避免一次性收到几百条历史帖。之后的新帖才会推。
+
+### 第 9 步：等它自己跑
+
+`schedule` 已配好每小时第 17 分。**GitHub 免费调度会延迟 5–20 分钟，第一次自动触发可能等一两个小时**，不是坏了。
+
+---
+
+## 排错
+
+| 日志现象 | 处理 |
+| --- | --- |
+| `RSSHub 未能启动` | 看下面打印的容器日志；多数是缓存损坏，重跑一次 |
+| `feed 为空` | cookie 失效 / 该模式被限流。cookie 模式换新 cookie，或把 `ROUTE_MODE` 改成 `picuki` |
+| `404 路由不存在` | `accounts.txt` 里用户名拼错，或账号已改名、注销、设成私密 |
+| `HTTP 429` | 请求太密，cron 降到每天 2–4 次 |
+| `SMTPAuthenticationError` | 用了登录密码而不是授权码，或没开 SMTP 服务 |
+| 邮件进垃圾箱 | 发件人加白名单；`MAX_ITEMS` 调到 10，一封少放几条 |
+| 明明有新帖却没邮件 | 先去 Actions 看这轮是否成功；成功但「没有新内容」说明状态库已记录过这条 |
+| 定时任务不跑了 | 仓库 60 天无提交会被 GitHub 停用，`state/heartbeat.txt` 每月自动打卡防这个；也可去 Actions 点 Enable |
+| 想不发信只看抓到什么 | 命令改成 `python ins2mail.py --dry-run` |
+
+## 成本
+
+0 元。公开仓库 Actions 分钟不计费。唯一持续成本是 cookie 失效时手动换一次（picuki 模式连这个都没有）。

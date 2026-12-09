@@ -1,0 +1,125 @@
+name: ins2mail
+
+# 全内嵌方案：每轮在 runner 里临时起一个 RSSHub，抓完即销毁。
+# 只需要一个 GitHub 账号，不需要任何服务器、代理或第三方托管。
+
+on:
+  schedule:
+    # 每小时第 17 分跑一次。机房 IP 抓 Instagram 有风控，别再加密到 30 分钟。
+    - cron: "17 * * * *"
+  workflow_dispatch: # 手动触发，首次上线、cookies 更新后都用它验证
+
+concurrency:
+  group: ins2mail
+  cancel-in-progress: false
+
+permissions:
+  contents: write # 需要把 state/seen.json 提交回仓库
+
+env:
+  # picuki：/picuki/profile/xxx，免登录第三方镜像，本机打不开 Instagram 时用这个
+  # cookie：/instagram/2/user/xxx，需要 INSTAGRAM_COOKIE，内容最全，但要么你能登 Ins 取 cookie
+  ROUTE_MODE: picuki
+  FEED_TIMEOUT: "90"
+  SUMMARY_LIMIT: "300"
+  MAX_ITEMS: "20"
+  TZ_OFFSET: "8"
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 计算月份（镜像缓存按月刷新）
+        id: ym
+        run: echo "ym=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      # 每轮都在全新机器上，不缓存的话要白等 1-2 分钟拉 300MB 镜像
+      - name: 恢复 RSSHub 镜像缓存
+        id: img
+        uses: actions/cache@v4
+        with:
+          path: /tmp/rsshub.tar
+          key: rsshub-image-${{ steps.ym.outputs.ym }}
+          restore-keys: rsshub-image-
+
+      - name: 准备 RSSHub 镜像
+        run: |
+          if [ -s /tmp/rsshub.tar ]; then
+            docker load -i /tmp/rsshub.tar
+            echo "已从缓存载入镜像"
+          fi
+          docker image inspect diygod/rsshub:latest > /dev/null 2>&1 || docker pull diygod/rsshub:latest
+
+      - name: 启动 RSSHub
+        env:
+          INSTAGRAM_COOKIE: ${{ secrets.INSTAGRAM_COOKIE }}
+        run: |
+          docker run -d --name rsshub -p 1200:1200 \
+            -e NODE_ENV=production \
+            -e CACHE_TYPE=memory \
+            -e REQUEST_TIMEOUT=30000 \
+            -e RETRY=2 \
+            -e INSTAGRAM_COOKIE="$INSTAGRAM_COOKIE" \
+            diygod/rsshub:latest
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:1200/ > /dev/null 2>&1; then
+              echo "RSSHub 就绪，用时 $((i * 2)) 秒"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::RSSHub 未能启动"
+          docker logs --tail 60 rsshub
+          exit 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: 抓取并发送
+        env:
+          RSSHUB_BASE: http://127.0.0.1:1200
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+        run: python ins2mail.py
+
+      - name: 写入镜像缓存（仅当月首次）
+        if: steps.img.outputs.cache-hit != 'true' && success()
+        run: docker save diygod/rsshub:latest -o /tmp/rsshub.tar
+
+      # GitHub 会在仓库 60 天无提交后自动停用定时任务，每月打一次心跳
+      - name: 月度心跳
+        if: always()
+        run: |
+          month=$(date -u +%Y-%m)
+          mkdir -p state
+          if [ "$(cat state/heartbeat.txt 2>/dev/null)" != "$month" ]; then
+            echo "$month" > state/heartbeat.txt
+            echo "写入心跳 $month"
+          fi
+
+      - name: 提交去重状态
+        if: always()
+        run: |
+          if [ -z "$(git status --porcelain state/)" ]; then
+            echo "状态无变化，跳过提交"
+            exit 0
+          fi
+          git config user.name "ins2mail-bot"
+          git config user.email "ins2mail-bot@users.noreply.github.com"
+          git add state/
+          git commit -m "chore(state): $(date -u +%FT%TZ)"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push
+
+      - name: 失败时打印容器日志
+        if: failure()
+        run: docker logs --tail 80 rsshub || true
