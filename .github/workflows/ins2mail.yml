@@ -17,9 +17,9 @@ permissions:
   contents: write # 需要把 state/seen.json 提交回仓库
 
 env:
-  # picuki：/picuki/profile/xxx，免登录第三方镜像，本机打不开 Instagram 时用这个
-  # cookie：/instagram/2/user/xxx，需要 INSTAGRAM_COOKIE，内容最全，但要么你能登 Ins 取 cookie
-  ROUTE_MODE: picuki
+  # cookie：/instagram/user/xxx，RSSHub 现行唯一可用的 Instagram 路由，必须配 INSTAGRAM_COOKIE
+  # picuki：/picuki/profile/xxx，官方镜像缺 Playwright 浏览器，实测跑不通，仅留作参考
+  ROUTE_MODE: cookie
   FEED_TIMEOUT: "90"
   SUMMARY_LIMIT: "300"
   MAX_ITEMS: "20"
