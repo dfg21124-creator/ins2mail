@@ -135,8 +135,7 @@ def save_state(cfg: Cfg, feeds: Dict[str, List[str]], old: Dict[str, List[str]])
 
 def feed_url(cfg: Cfg, user: str) -> str:
     if cfg.route_mode == "cookie":
-        url = f"{cfg.rsshub}/instagram/2/user/{user}"
-    elif cfg.route_mode == "api":
+        # 现行 RSSHub 只有一个 Instagram 用户路由，必须配 INSTAGRAM_COOKIE
         url = f"{cfg.rsshub}/instagram/user/{user}"
     elif cfg.route_mode == "picuki":
         url = f"{cfg.rsshub}/picuki/profile/{user}/1"
@@ -189,6 +188,11 @@ def fetch_feed(cfg: Cfg, user: str) -> List[Dict]:
                 raise PermanentError("401 鉴权失败：RSSHUB_KEY 不对或没传")
             if resp.status_code == 404:
                 raise PermanentError("404 路由不存在：用户名拼错，或 RSSHub 版本不支持该路由")
+            if resp.status_code == 503 and b"INSTAGRAM_COOKIE" in resp.content:
+                raise PermanentError(
+                    "RSSHub 缺少 INSTAGRAM_COOKIE：Instagram 路由必须带登录 cookie，"
+                    "去仓库 Secrets 加一个 INSTAGRAM_COOKIE"
+                )
             if resp.status_code != 200:
                 raise RuntimeError(f"HTTP {resp.status_code}")
             parsed = feedparser.parse(resp.content)
