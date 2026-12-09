@@ -89,7 +89,7 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
-        run: python ins2mail.py
+        run: python ins2mail.py --test-mail
 
       - name: 写入镜像缓存（仅当月首次）
         if: steps.img.outputs.cache-hit != 'true' && success()
