@@ -1,39 +1,24 @@
 name: diagnose
 
-# 临时诊断用，查完就删
+# 临时诊断：GitHub 的机器能不能直连 Instagram、公开主页是否需要登录
 on:
   workflow_dispatch:
 
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 8
 
     steps:
-      - name: 探测公共实例 rsshub.app
+      - name: Instagram 可达性与登录要求
         run: |
-          for u in "https://rsshub.app/instagram/2/user/gilliofirenze" \
-                   "https://rsshub.app/picuki/profile/gilliofirenze/1"; do
-            code=$(curl -s -o /tmp/out -w "%{http_code}" -m 60 "$u" || echo "ERR")
-            echo "== $u -> $code, $(wc -c < /tmp/out 2>/dev/null) bytes"
-            head -c 400 /tmp/out 2>/dev/null; echo; echo
-          done
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36"
 
-      - name: 起本地 RSSHub 探测各路由
-        run: |
-          docker run -d --name rsshub -p 1200:1200 \
-            -e NODE_ENV=production -e CACHE_TYPE=memory \
-            diygod/rsshub:latest
-          for i in $(seq 1 40); do
-            curl -fsS http://127.0.0.1:1200/ > /dev/null 2>&1 && { echo "就绪"; break; }
-            sleep 2
-          done
-          for p in "/instagram/2/user/gilliofirenze" "/instagram/user/gilliofirenze"; do
-            code=$(curl -s -o /tmp/o -w "%{http_code}" -m 90 "http://127.0.0.1:1200$p" || echo "ERR")
-            echo "== 本地 $p -> $code, $(wc -c < /tmp/o 2>/dev/null) bytes"
-            head -c 400 /tmp/o 2>/dev/null; echo; echo
-          done
+          url="https://i.instagram.com/api/v1/users/web_profile_info/?username=gilliofirenze"
+          code=$(curl -s -o /tmp/o -w "%{http_code}" -m 30 -A "$UA" -H "x-ig-app-id: 936619743392459" "$url" || echo ERR)
+          echo "== web_profile_info -> $code, $(wc -c < /tmp/o 2>/dev/null) bytes"
+          head -c 600 /tmp/o 2>/dev/null; echo; echo
 
-      - name: RSSHub 容器日志
-        if: always()
-        run: docker logs --tail 40 rsshub || true
+          code2=$(curl -s -o /tmp/h -w "%{http_code}" -m 20 -A "$UA" "https://www.instagram.com/gilliofirenze/" || echo ERR)
+          echo "== 主页 HTML -> $code2, $(wc -c < /tmp/h 2>/dev/null) bytes"
+          grep -o -i -m1 "login\|checkpoint\|Sorry, this page" /tmp/h 2>/dev/null || echo "（页面无关键词）"
