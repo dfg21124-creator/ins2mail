@@ -1,0 +1,39 @@
+name: diagnose
+
+# 临时诊断用，查完就删
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+
+    steps:
+      - name: 探测公共实例 rsshub.app
+        run: |
+          for u in "https://rsshub.app/instagram/2/user/gilliofirenze" \
+                   "https://rsshub.app/picuki/profile/gilliofirenze/1"; do
+            code=$(curl -s -o /tmp/out -w "%{http_code}" -m 60 "$u" || echo "ERR")
+            echo "== $u -> $code, $(wc -c < /tmp/out 2>/dev/null) bytes"
+            head -c 400 /tmp/out 2>/dev/null; echo; echo
+          done
+
+      - name: 起本地 RSSHub 探测各路由
+        run: |
+          docker run -d --name rsshub -p 1200:1200 \
+            -e NODE_ENV=production -e CACHE_TYPE=memory \
+            diygod/rsshub:latest
+          for i in $(seq 1 40); do
+            curl -fsS http://127.0.0.1:1200/ > /dev/null 2>&1 && { echo "就绪"; break; }
+            sleep 2
+          done
+          for p in "/instagram/2/user/gilliofirenze" "/instagram/user/gilliofirenze"; do
+            code=$(curl -s -o /tmp/o -w "%{http_code}" -m 90 "http://127.0.0.1:1200$p" || echo "ERR")
+            echo "== 本地 $p -> $code, $(wc -c < /tmp/o 2>/dev/null) bytes"
+            head -c 400 /tmp/o 2>/dev/null; echo; echo
+          done
+
+      - name: RSSHub 容器日志
+        if: always()
+        run: docker logs --tail 40 rsshub || true
