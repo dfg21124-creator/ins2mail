@@ -15,16 +15,20 @@
 └── .env.example              # 本地调试用，可忽略
 ```
 
-## 先选抓取模式
+## 抓取模式：只有 cookie 一条路（2026-12 实测）
 
-RSSHub 取 Instagram 有两条路，取决于你**能不能打开 instagram.com**：
+现行 RSSHub 镜像里：
 
-| 你的情况 | 用哪个 | 要配什么 |
-| --- | --- | --- |
-| 本机打不开 Instagram（没梯子） | `ROUTE_MODE: picuki`（仓库里已是默认） | 什么都不用配，免登录 |
-| 能打开（手机/公司电脑有梯子） | `ROUTE_MODE: cookie` | 要抓 `sessionid` + `ds_user_id` 存进 Secret |
+| 路由 | 状态 |
+| --- | --- |
+| `/instagram/user/:用户名` | **唯一可用**，但必须提供 `INSTAGRAM_COOKIE`，否则直接 503 `ConfigNotFoundError` |
+| `/instagram/2/user/:用户名` | 已删除，访问报 404 |
+| `/picuki/profile/:用户名` | 存在但跑不通：新版改为抓 tikvib.com 并依赖 Playwright 无头浏览器，官方镜像里没装，报 `Executable doesn't exist`；上游还返回 403 |
+| 公共实例 `rsshub.app` | 对所有非浏览器请求返回 403，并声明仅用于测试 |
 
-picuki 是第三方镜像站，抓取由 GitHub 的机器完成，**你的电脑全程不访问 Instagram，也不需要能访问**。代价是只覆盖公开账号的图文帖、Reels 和视频可能缺封面、镜像站偶尔抽风。
+所以：**必须有 Instagram 登录后的 cookie**，`sessionid` + `ds_user_id` 两项，存进 Secret `INSTAGRAM_COOKIE`。没有 cookie 就取不到任何 Instagram 内容，这不是配置问题。
+
+> cookie 需要一个能打开 instagram.com 的环境去取一次（手机浏览器 + 梯子、或公司/朋友电脑都行），取到后填进 Secret 即可长期使用，后续 Actions 每轮自动跑，不再需要你能访问 Instagram。
 
 ---
 
@@ -40,9 +44,9 @@ picuki 是第三方镜像站，抓取由 GitHub 的机器完成，**你的电脑
 
 > 这个授权码不是你的邮箱登录密码，是专门给客户端用的。
 
-### 第 2 步：（可选）取 Instagram cookie
+### 第 2 步：取 Instagram cookie（必须）
 
-**只有你想用 cookie 模式才需要这步。** 用新注册的小号，别用主号——Actions 每轮出口 IP 都不同，等于同一账号在全世界跳着登录，很容易被要求验证。
+用一个能打开 instagram.com 的环境（手机浏览器挂梯子、公司电脑、朋友的电脑都行），**建议新注册的小号**，别用主号——Actions 每轮出口 IP 都不同，等于同一账号在全世界跳着登录，主号容易被要求验证。
 
 1. 浏览器登录 `instagram.com`，按 F12 打开开发者工具
 2. 切到 **Network** 面板，过滤框输入 `i.instagram.com`
