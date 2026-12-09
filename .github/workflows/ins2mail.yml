@@ -24,6 +24,9 @@ env:
   SUMMARY_LIMIT: "300"
   MAX_ITEMS: "20"
   TZ_OFFSET: "8"
+  # cookie 失效告警：连续失败到第 3 轮（约 3 小时）发一封，12 小时内不重复
+  ALERT_AFTER: "3"
+  ALERT_COOLDOWN_HOURS: "12"
 
 jobs:
   push:
