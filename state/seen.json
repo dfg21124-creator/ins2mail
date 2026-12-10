@@ -1,7 +1,7 @@
 {
  "failures": {
   "gilliofirenze": {
-   "count": 2,
+   "count": 3,
    "last_error": "HTTP 503",
    "since": "2026-12-10T23:53:58+08:00"
   }
@@ -44,10 +44,10 @@
    "3950560542003230954"
   ]
  },
- "last_alert": null,
+ "last_alert": "2026-12-11T03:33:03+08:00",
  "last_ok": {
   "gilliofirenze": "2026-12-10T21:54:42+08:00"
  },
- "updated": "2026-12-11T01:44:28+08:00",
+ "updated": "2026-12-11T03:33:21+08:00",
  "version": 2
 }
