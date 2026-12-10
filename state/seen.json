@@ -1,5 +1,11 @@
 {
- "failures": {},
+ "failures": {
+  "gilliofirenze": {
+   "count": 1,
+   "last_error": "HTTP 503",
+   "since": "2026-12-10T23:53:58+08:00"
+  }
+ },
  "feeds": {
   "gilliofirenze": [
    "4049076944358935156",
@@ -42,6 +48,6 @@
  "last_ok": {
   "gilliofirenze": "2026-12-10T21:54:42+08:00"
  },
- "updated": "2026-12-10T21:54:45+08:00",
+ "updated": "2026-12-10T23:54:14+08:00",
  "version": 2
 }
